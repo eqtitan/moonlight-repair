@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # Throwaway values: the build and migrations need them set, nothing more.
+      DATABASE_URL: file:./ci.db
+      JWT_SECRET: ci-only-not-a-secret
+      NEXTAUTH_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npx prisma generate
+
+      # Fresh-database bootstrap through the same runner the container uses;
+      # this chain has broken twice before (see CHANGELOG 0.2.0 / 0.3.0).
+      - name: Migrations apply to an empty database
+        run: node migrate.js
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      # A real browser through the main flows (intake, quote, customer
+      # approval, stock, invoice, receipt, access control) against the build
+      # above and a fresh migrated + seeded database. See e2e/.
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      - name: End-to-end tests
+        run: npm run test:e2e
+
+      # First-run setup on an empty database, with its own server.
+      - name: Fresh-install test
+        run: npm run test:e2e:fresh
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+
+      - name: Dependency audit (production, high and above)
+        run: npm audit --omit=dev --audit-level=high
+
+  # Builds the real Docker image and installs it from scratch, like the README.
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Build the image
+        run: docker build -t moonlight:ci .
+
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+
+      - name: Start it with an empty data volume
+        run: |
+          docker run -d --name moonlight -p 7070:3000 -v moonlight-ci:/data \
+            -e JWT_SECRET="$(openssl rand -hex 32)" -e CRON_SECRET="$(openssl rand -hex 32)" \
+            -e NEXTAUTH_URL=http://localhost:7070 moonlight:ci
+
+      - name: First install, then a restart
+        run: node .github/scripts/first-install.mjs moonlight http://localhost:7070
+
+      - name: Container log
+        if: always()
+        run: docker logs moonlight

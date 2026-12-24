@@ -1,0 +1,16 @@
+services:
+  moonlight:
+    image: moonlight:${BENCH_VERSION:-0.15.0}
+    container_name: moonlight
+    ports:
+      - "7070:3000"
+    volumes:
+      - /mnt/user/appdata/moonlight:/data
+    environment:
+      DATABASE_URL: "file:/data/bench.db"
+      JWT_SECRET: "${JWT_SECRET}"
+      NEXTAUTH_URL: "${NEXTAUTH_URL:?set NEXTAUTH_URL in .env, e.g. http://your-server-ip:7070}"
+      CRON_SECRET: "${CRON_SECRET}"
+      # Optional: the fallback zone when none is saved in Moonlight's settings.
+      TZ: "${TZ:-UTC}"
+    restart: unless-stopped

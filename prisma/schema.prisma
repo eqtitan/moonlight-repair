@@ -1,0 +1,564 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model Setting {
+  key   String @id
+  value String
+}
+
+model Customer {
+  id           String        @id @default(cuid())
+  name         String        // display name = "first last" (kept for compatibility)
+  firstName    String?
+  lastName     String?
+  phone        String?
+  email        String?
+  address      String?
+  geocodedLat  Float?
+  geocodedLng  Float?
+  smsOptIn     Boolean       @default(false)
+  notes        String?
+  createdAt    DateTime      @default(now())
+  referralSourceId String?
+  referralSource   ReferralSource? @relation(fields: [referralSourceId], references: [id], onDelete: SetNull)
+  devices      Device[]
+  tickets      Ticket[]
+  appointments Appointment[]
+  retailSales  RetailSale[]
+  serviceReminders ServiceReminder[]
+  stickyNotes  StickyNote[]
+}
+
+model Device {
+  id               String   @id @default(cuid())
+  customerId       String
+  customer         Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  type             String
+  brand            String?
+  model            String?
+  serialNumber     String?
+  reportedIssue    String?
+  conditionNotes   String?
+  customerPassword String?
+  qrToken          String   @unique @default(cuid())
+  createdAt        DateTime @default(now())
+  tickets          Ticket[]
+  serviceReminders ServiceReminder[]
+}
+
+model Technician {
+  id           String   @id @default(cuid())
+  name         String
+  email        String?  @unique
+  passwordHash String?
+  role         String   @default("TECH") // TECH | MANAGER
+  active       Boolean  @default(true)
+  sessionVersion Int    @default(0) // bumped to revoke all of this account's sessions
+  createdAt    DateTime @default(now())
+  tickets      Ticket[]
+  stickyNotes  StickyNote[]
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String   // "admin" or technician id
+  userName   String
+  action     String   // e.g. "ticket.status", "invoice.paid", "part.adjust"
+  entityType String   // "ticket" | "invoice" | "part" | "customer"
+  entityId   String
+  detail     String?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+model ErrorLog {
+  id        String   @id @default(cuid())
+  context   String   // route/action where it happened
+  message   String
+  stack     String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model Communication {
+  id         String   @id @default(cuid())
+  customerId String?
+  ticketId   String?
+  channel    String   // SMS | EMAIL
+  recipient  String
+  subject    String?
+  body       String
+  status     String   // SENT | FAILED
+  createdAt  DateTime @default(now())
+
+  @@index([customerId])
+  @@index([ticketId])
+  @@index([createdAt])
+}
+
+model Ticket {
+  id                      String       @id @default(cuid())
+  ticketCode              String       @unique
+  customerId              String
+  customer                Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  deviceId                String?
+  device                  Device?      @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  assignedToId            String?
+  assignedTo              Technician?  @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
+  benchId                 String?
+  bench                   Bench?       @relation(fields: [benchId], references: [id], onDelete: SetNull)
+  status                  TicketStatus @default(INTAKE)
+  title                   String
+  reportedIssue           String?
+  conditionNotes          String?
+  diagnosis               String?
+  resolution              String?
+  quoteAmount             Float?
+  estimatedCompletionDate DateTime?
+  laborMinutes            Int          @default(0)
+  timerStartedAt          DateTime?
+  warrantyDays            Int          @default(0)
+  warrantyExpiresAt       DateTime?
+  termsVersion            String?
+  authSignedAt            DateTime?
+  reviewRequestSentAt     DateTime?
+  createdAt               DateTime     @default(now())
+  updatedAt               DateTime     @updatedAt
+  closedAt                DateTime?
+  notes                   TicketNote[]
+  parts                   TicketPart[]
+  photos                  TicketPhoto[]
+  invoice                 Invoice?
+  checklistItems          TicketChecklistItem[]
+  deposits                Deposit[]
+  serviceReminders        ServiceReminder[]
+  stickyNotes             StickyNote[]
+  files                   TicketFile[]
+  workbenchPairings       WorkbenchPairing[]
+}
+
+// A document attached to a ticket by an integration (e.g. a Workbench work report).
+model TicketFile {
+  id          String   @id @default(cuid())
+  ticketId    String
+  ticket      Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  filename    String // relative to the uploads dir: <ticketId>/<name>
+  label       String
+  contentType String
+  size        Int
+  source      String // "workbench"
+  createdAt   DateTime @default(now())
+}
+
+// A Workbench session linked to a ticket: a one-time pairing code that becomes a
+// token scoped to this ticket. Only SHA-256 hashes are stored.
+model WorkbenchPairing {
+  id             String    @id @default(cuid())
+  ticketId       String
+  ticket         Ticket    @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  codeHash       String
+  tokenHash      String?   @unique
+  createdBy      String
+  createdAt      DateTime  @default(now())
+  codeExpiresAt  DateTime
+  redeemedAt     DateTime?
+  tokenExpiresAt DateTime?
+  revokedAt      DateTime?
+
+  @@index([codeHash])
+}
+
+model TicketPhoto {
+  id        String   @id @default(cuid())
+  ticketId  String
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  filename  String
+  label     String?
+  createdAt DateTime @default(now())
+}
+
+// Reusable diagnostic checklist definitions, e.g. "Phone screen repair".
+model ChecklistTemplate {
+  id            String                  @id @default(cuid())
+  name          String
+  deviceTypeHint String?
+  active        Boolean                 @default(true)
+  createdAt     DateTime                @default(now())
+  items         ChecklistTemplateItem[]
+}
+
+model ChecklistTemplateItem {
+  id          String            @id @default(cuid())
+  templateId  String
+  template    ChecklistTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  label       String
+  sortOrder   Int               @default(0)
+}
+
+// Checklist items copied onto a ticket at intake time — editing the template
+// later does not retroactively change historical tickets.
+model TicketChecklistItem {
+  id        String   @id @default(cuid())
+  ticketId  String
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  label     String
+  checked   Boolean  @default(false)
+  note      String?
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  @@index([ticketId])
+}
+
+enum TicketStatus {
+  INTAKE
+  DIAGNOSE
+  QUOTE_SENT
+  APPROVED
+  IN_REPAIR
+  READY
+  CLOSED
+  CANCELLED
+}
+
+model TicketNote {
+  id         String   @id @default(cuid())
+  ticketId   String
+  ticket     Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  content    String
+  isInternal Boolean  @default(true)
+  createdAt  DateTime @default(now())
+}
+
+// Catalog item: physical part (kind=PART, inventory-tracked) or service
+// (kind=SERVICE, no stock; rateType FLAT or HOURLY). Table kept as "Part" to
+// avoid churning the TicketPart relation.
+model Part {
+  id                String       @id @default(cuid())
+  kind              String       @default("PART") // PART | SERVICE
+  name              String
+  sku               String?
+  description       String?
+  sellPrice         Float        @default(0)
+  taxable           Boolean      @default(true)
+  active            Boolean      @default(true)
+  rateType          String?      // SERVICE only: FLAT | HOURLY
+  quantityOnHand    Int          @default(0)
+  costPrice         Float        @default(0)
+  lowStockThreshold Int          @default(2)
+  onOrderQty        Int          @default(0)
+  reorderUrl        String?
+  createdAt         DateTime     @default(now())
+  ticketParts       TicketPart[]
+  retailSaleItems   RetailSaleItem[]
+  countLines        StockCountLine[]
+  stockAdjustments  StockAdjustment[]
+
+  @@index([kind])
+}
+
+// A stock count: staff type what's on the shelf; finishing applies the differences.
+model StockCount {
+  id          String            @id @default(cuid())
+  status      String            @default("OPEN") // OPEN | FINISHED | CANCELLED
+  note        String?
+  startedBy   String?
+  startedAt   DateTime          @default(now())
+  finishedBy  String?
+  finishedAt  DateTime?
+  lines       StockCountLine[]
+  adjustments StockAdjustment[]
+
+  @@index([status])
+}
+
+model StockCountLine {
+  id          String     @id @default(cuid())
+  countId     String
+  count       StockCount @relation(fields: [countId], references: [id], onDelete: Cascade)
+  partId      String
+  part        Part       @relation(fields: [partId], references: [id], onDelete: Cascade)
+  expectedQty Int        // what Moonlight had when this line was counted
+  countedQty  Int
+  countedBy   String?
+  countedAt   DateTime   @default(now())
+
+  @@unique([countId, partId])
+}
+
+// Every manual or count change to a part's stock, with before and after.
+model StockAdjustment {
+  id        String      @id @default(cuid())
+  partId    String
+  part      Part        @relation(fields: [partId], references: [id], onDelete: Cascade)
+  delta     Int
+  before    Int
+  after     Int
+  reason    String?
+  source    String      @default("MANUAL") // MANUAL | COUNT
+  countId   String?
+  count     StockCount? @relation(fields: [countId], references: [id], onDelete: SetNull)
+  createdBy String?
+  createdAt DateTime    @default(now())
+
+  @@index([partId, createdAt])
+  @@index([countId])
+}
+
+model TicketPart {
+  id              String @id @default(cuid())
+  ticketId        String
+  ticket          Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  partId          String
+  part            Part   @relation(fields: [partId], references: [id])
+  quantity        Float  // fractional allowed for hourly-service lines
+  unitPriceAtSale Float
+  stockCommitted  Boolean @default(true) // stock taken (repair started, or added under the old rules)
+}
+
+model Invoice {
+  id            String        @id @default(cuid())
+  ticketId      String        @unique
+  ticket        Ticket        @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  lineItems     String
+  laborCost     Float         @default(0)
+  subtotal      Float
+  taxRate       Float         @default(0)
+  taxAmount     Float
+  total         Float
+  amountPaid    Float         @default(0)
+  status        InvoiceStatus @default(DRAFT)
+  paymentMethod String?
+  squareLink    String?
+  squareOrderId String?
+  notes         String?
+  createdAt     DateTime      @default(now())
+  paidAt        DateTime?
+  payments      Payment[]
+  deposits      Deposit[]
+  revisions     InvoiceRevision[]
+  squareLinks   SquareLink[]
+}
+
+// Every Square payment link made for an invoice, newest open one in use. Old
+// ones stay so a late payment on their order still finds the invoice.
+model SquareLink {
+  id          String    @id @default(cuid())
+  invoiceId   String
+  invoice     Invoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  squareId    String?   // Square's payment link id; null for links made before this table
+  orderId     String    @unique
+  amountCents Int?      // what the link asks for; null for links made before this table
+  createdAt   DateTime  @default(now())
+  closedAt    DateTime? // turned off at Square
+
+  @@index([invoiceId])
+}
+
+// A voided invoice as it was, kept when the invoice is reissued.
+model InvoiceRevision {
+  id         String    @id @default(cuid())
+  invoiceId  String
+  invoice    Invoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  revision   Int       // 1 = the first voided version
+  snapshot   String    // JSON: lines, totals, status, payments, notes as they were
+  voidedAt   DateTime?
+  voidedBy   String?
+  reissuedBy String?
+  createdAt  DateTime  @default(now())
+
+  @@unique([invoiceId, revision])
+}
+
+model Payment {
+  id        String   @id @default(cuid())
+  invoiceId String
+  invoice   Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  amount    Float
+  method    String   // CASH | CHECK | SQUARE | OTHER
+  note      String?
+  createdAt DateTime @default(now())
+  depositId String?  // set when this payment is a deposit taken earlier (counted on the deposit's day)
+  squarePaymentId String? @unique // Square's payment id, so a repeated webhook can't record it twice
+
+  @@index([invoiceId])
+}
+
+// Money taken on a ticket before its invoice exists (e.g. parts up front).
+// When the invoice is created, the unused part of each deposit is applied to
+// it as a Payment; whatever the invoice can't absorb stays open until it is
+// refunded. Card details are never stored here: card money goes through Square.
+model Deposit {
+  id             String    @id @default(cuid())
+  ticketId       String
+  ticket         Ticket    @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  amount         Float
+  method         String    // CASH | CHECK | SQUARE | OTHER
+  note           String?
+  takenBy        String?
+  createdAt      DateTime  @default(now())
+  appliedAmount  Float     @default(0)
+  invoiceId      String?
+  invoice        Invoice?  @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  appliedAt      DateTime?
+  refundedAmount Float     @default(0)
+  refundedAt     DateTime?
+
+  @@index([ticketId])
+}
+
+// "How did you hear about us?" — a short list managed in Settings.
+model ReferralSource {
+  id        String     @id @default(cuid())
+  name      String     @unique
+  active    Boolean    @default(true)
+  sortOrder Int        @default(0)
+  createdAt DateTime   @default(now())
+  customers Customer[]
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PARTIAL
+  PAID
+  VOID
+}
+
+model Appointment {
+  id              String            @id @default(cuid())
+  customerId      String?
+  customer        Customer?         @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  guestName       String?
+  guestPhone      String?
+  guestEmail      String?
+  serviceType     String
+  notes           String?
+  appointmentDate String
+  appointmentTime String
+  status          AppointmentStatus @default(PENDING)
+  createdAt       DateTime          @default(now())
+}
+
+enum AppointmentStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+}
+
+// Walk-in / retail sale — a ticket-less transaction (e.g. selling a screen
+// protector or cable). Customer is optional since walk-ins may be anonymous.
+model RetailSale {
+  id            String           @id @default(cuid())
+  customerId    String?
+  customer      Customer?        @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  guestName     String?
+  subtotal      Float
+  taxRate       Float            @default(0)
+  taxAmount     Float
+  total         Float
+  paymentMethod String           // CASH | CHECK | SQUARE | OTHER
+  status        RetailSaleStatus @default(COMPLETED)
+  notes         String?
+  createdAt     DateTime         @default(now())
+  items         RetailSaleItem[]
+}
+
+model RetailSaleItem {
+  id        String     @id @default(cuid())
+  saleId    String
+  sale      RetailSale @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  partId    String
+  part      Part       @relation(fields: [partId], references: [id])
+  quantity  Float
+  unitPrice Float
+}
+
+enum RetailSaleStatus {
+  COMPLETED
+  VOID
+}
+
+// "Remind this customer about X on date Y" (e.g. a 6-month tune-up). The
+// message is rendered when the reminder is created, so staff see exactly what
+// will be sent. The daily cron sends due ones while reminders_enabled is on.
+model ServiceReminder {
+  id          String            @id @default(cuid())
+  customerId  String
+  customer    Customer          @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  ticketId    String?
+  ticket      Ticket?           @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+  deviceId    String?
+  device      Device?           @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  templateId  String?
+  template    ReminderTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  dueDate     String            // YYYY-MM-DD, shop-local
+  message     String
+  createdBy   String?
+  createdAt   DateTime          @default(now())
+  sentAt      DateTime?
+  sentVia     String?           // "SMS", "EMAIL" or "SMS,EMAIL"
+  attempts    Int               @default(0)
+  lastError   String?
+  cancelledAt DateTime?
+
+  @@index([dueDate])
+  @@index([customerId])
+  @@index([ticketId])
+}
+
+// Canned reminder texts, edited on the Reminders page.
+model ReminderTemplate {
+  id            String            @id @default(cuid())
+  name          String            @unique
+  message       String
+  defaultMonths Int               @default(6)
+  active        Boolean           @default(true)
+  sortOrder     Int               @default(0)
+  createdAt     DateTime          @default(now())
+  reminders     ServiceReminder[]
+}
+
+// Shop-board sticky notes / to-dos: call-backs, parts to order, pickups due.
+// Optionally linked to a customer and/or ticket. Done notes are kept.
+model StickyNote {
+  id           String      @id @default(cuid())
+  body         String
+  kind         String      @default("OTHER") // CALLBACK | ORDER | PICKUP | OTHER
+  dueDate      String?     // YYYY-MM-DD, shop-local
+  customerId   String?
+  customer     Customer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  ticketId     String?
+  ticket       Ticket?     @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+  assignedToId String?
+  assignedTo   Technician? @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdBy    String?
+  createdAt    DateTime    @default(now())
+  doneAt       DateTime?
+  doneBy       String?
+
+  @@index([doneAt])
+  @@index([ticketId])
+}
+
+// Where a machine physically is: "Bench 1", "Shelf A", "Waiting for parts".
+// Managed on Settings → Forms; removing one only retires it.
+model Bench {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  color     String   @default("zinc")
+  active    Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  tickets   Ticket[]
+}

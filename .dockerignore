@@ -1,0 +1,14 @@
+# Keep secrets, local databases and host build output out of the image.
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+node_modules
+.next
+.git
+.claude
+coverage
+*.tar.gz
+*.tar
